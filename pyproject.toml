@@ -47,5 +47,5 @@ include = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "slow: marks tests taking longer than 1 second (deselect with '-m "not slow"')",
+    "slow: marks tests taking longer than 1 second (deselect with '-m 'not slow'')",
 ]
