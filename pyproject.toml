@@ -49,3 +49,8 @@ testpaths = ["tests"]
 markers = [
     "slow: marks tests taking longer than 1 second (deselect with '-m 'not slow'')",
 ]
+
+[dependency-groups]
+dev = [
+    "matplotlib>=3.11.2",
+]

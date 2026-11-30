@@ -120,3 +120,50 @@ uv build
 
 - **Test suite:** Covers Unicode/NFC tokenization, lazy corpus streaming, malformed UTF-8/JSONL recovery, two-pointer merge vs. set oracles (including Hypothesis property-based tests), `Index` dunder protocols (`len`, `in`, `[]`, `iter`, `repr`), `open_index` context manager cleanup, recursive-descent query AST equality, BM25/TF-IDF ranking sanity checks, snippet highlighting, cache hits, and `Typer` CLI commands (`index`, `search --json`, `stats`).
 - **Deliberately excluded from coverage:** `if __name__ == "__main__":` module entry guards.
+## Lab 05: Parallel Indexing, Concurrency, and the GIL
+
+### Machine & Methodology
+- **CPU:** AMD Ryzen (AMD64 Family 25 Model 80, 8 logical cores), Windows
+- **Corpus:** 1,000 documents (`data/corpus`)
+- **Methodology:** 1 warm-up run followed by 3 timed runs per configuration (`time.perf_counter()` for wall-clock time, `time.process_time()` for parent CPU time, peak working-set RSS, and isolated sequential `merge()` time).
+
+### Benchmark Results (Standard CPython 3.14.6 vs. Free-Threaded `3.13.18t`)
+
+| Executor | Workers | Wall (s, median) | CPU (s) | Peak RSS (MB) | Merge (s) | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| serial (`GIL=True`) | 1 | 2.460 | 0.656 | 10.5 | 0.021 | 1.00× |
+| threads (`GIL=True`) | 2 | 2.483 | 0.906 | 10.4 | 0.022 | 0.99× |
+| threads (`GIL=True`) | 4 | 2.318 | 0.859 | 10.6 | 0.022 | 1.06× |
+| threads (`GIL=True`) | 8 | 1.972 | 0.750 | 10.6 | 0.023 | 1.25× |
+| processes (`GIL=True`) | 2 | 1.841 | 0.688 | 18.6 | 0.017 | 1.34× |
+| processes (`GIL=True`) | 4 | 1.436 | 0.672 | 15.0 | 0.018 | 1.71× |
+| processes (`GIL=True`) | 8 | 1.666 | 0.609 | 13.3 | 0.020 | 1.48× |
+| serial (`3.13.18t`, `GIL=False`) | 1 | 1.999 | 1.516 | 10.2 | 0.015 | 1.00× |
+| threads (`3.13.18t`, `GIL=False`) | 2 | 2.705 | 1.719 | 10.7 | 0.017 | 0.74× |
+| threads (`3.13.18t`, `GIL=False`) | 4 | 3.921 | 1.906 | 10.8 | 0.018 | 0.51× |
+| threads (`3.13.18t`, `GIL=False`) | 8 | 9.513 | 8.109 | 10.9 | 0.020 | 0.21× |
+| processes (`3.13.18t`, `GIL=False`) | 4 | 2.859 | 1.641 | 16.4 | 0.022 | 0.70× |
+
+*Bonus I/O-bound counter-benchmark (reading 1,000 files from disk):*
+- Standard Python (`GIL=True`): `0.1561 s` serial vs. `0.0529 s` with 8 threads (**2.95×** speedup).
+- Free-threaded `3.13.18t` (`GIL=False`): `0.1165 s` serial vs. `0.0553 s` with 8 threads (**2.11×** speedup).
+
+![Indexing Speedup](docs/lab05_speedup.png)
+
+### Why One Strategy Wins: GIL, Pickling Tax, Amdahl's Law, and Free-Threading
+
+1. **CPU-Bound vs. I/O-Bound & Why Threads Stalled Under the GIL:**
+   Indexing in `findex` is predominantly **CPU-bound**: regex tokenization, lowercase normalization, position tracking, and constructing `Posting` tuples execute Python bytecode almost continuously. Under standard CPython's **Global Interpreter Lock (GIL)**, only one thread can execute bytecode at any instant (switching every ~5 ms). Increasing threads from 2 to 8 only adds lock contention and OS context-switching overhead, keeping speedup near `1.0×` (`0.99×–1.25×`). By contrast, on a pure **I/O-bound** disk-read benchmark where OS `read()` syscalls release the GIL, 8 threads overlap wait times and achieve **2.95×** speedup.
+
+2. **Why Processes Won — and What They Cost (Spawn & Pickling Tax):**
+   `ProcessPoolExecutor` bypasses the GIL by running independent Python interpreters across separate CPU cores, making `--executor processes` the fastest option (`1.436 s`, **1.71×** at 4 workers) and our new CLI default. Speedup does not reach `4×` on 1,000 small documents because of fixed parallelization costs:
+   - **Process startup (`spawn`):** On Windows, each worker starts a fresh Python interpreter and re-imports `findex` before processing its chunk. At 8 workers, spawn/IPC coordination overhead outweighs the gain on a ~2.4 s workload, causing 8 workers (`1.666 s`) to trail 4 workers (`1.436 s`).
+   - **Pickling tax & RSS:** Workers receive only compact file paths (`list[Path]`) and pre-assigned `start_doc_id` offsets, but must still serialize (`pickle`) every `PartialIndex` back over a pipe to the parent process, increasing parent RSS (`10.5 MB` → `18.6 MB`).
+
+3. **Amdahl's Law in the Sequential `merge()` Step:**
+   Our map-reduce design runs `build_partial()` in parallel and reduces results sequentially via `merge()`. Although `merge()` takes only `~0.017–0.023 s` (~1% of serial time), combined with unparallelizable Windows `spawn` initialization and IPC deserialization it forms the sequential bottleneck described by **Amdahl's law** ($S_{\max} = \frac{1}{(1 - p) + p/N}$), bounding peak speedup on medium-sized corpora.
+
+4. **Free-Threaded Python (`3.13.18t`, PEP 703) & Race Condition Analysis:**
+   Running with `sys._is_gil_enabled() == False` immediately exposed a classic data race that the GIL had previously masked:
+   - **Observed bug & fix:** In a shared-counter stress test (`8 threads × 250,000 increments = 2,000,000`), standard CPython yielded `2,000,000` because thread switches rarely interleaved inside short bytecode sequences. On `3.13.18t`, true simultaneous execution across cores caused lost read-modify-write updates (`Unsafe = 666,390` — over 66% of updates lost!). Wrapping the critical section in `threading.Lock()` (or isolating worker state in independent `PartialIndex` objects) restored the exact `2,000,000` count.
+   - **Experimental 3.13t overhead:** On `3.13.18t`, multi-threaded indexing (`2–8` threads) degrades (`0.74×` → `0.21×`) due to experimental PEP 703 biased reference counting, per-dict critical-section locking, and heap allocator contention when 8 threads simultaneously allocate millions of `Posting` tuples and string keys on Windows.

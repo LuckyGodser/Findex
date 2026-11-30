@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import logging
+import os
 import sys
 import time
 import tracemalloc
@@ -19,7 +20,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from findex.corpus import iter_documents
-from findex.index import Index, open_index
+from findex.index import ExecutorName, Index, build_parallel, open_index
 from findex.models import Document
 from findex.query import EngineMode, QuerySyntaxError
 from findex.scoring import BM25, Scorer, TfIdf
@@ -76,15 +77,23 @@ def index_cmd(
         FormatName,
         typer.Option("--format", "-f", help="Serialization format (binary or pickle)."),
     ] = "binary",
+    workers: Annotated[
+        int,
+        typer.Option("--workers", "-w", min=1, help="Number of parallel workers."),
+    ] = os.cpu_count() or 4,
+    executor: Annotated[
+        ExecutorName,
+        typer.Option("--executor", "-x", help="Executor backend (serial, threads, processes)."),
+    ] = "processes",
 ) -> None:
     """Build an inverted index from CORPUS and save it to OUT."""
     try:
+        if not corpus.exists():
+            raise FileNotFoundError(f"Corpus path not found: {corpus}")
+
         tracemalloc.start()
         t0 = time.perf_counter()
-
-        raw_stream: Iterable[Document] = iter_documents(corpus)
-        if limit is not None:
-            raw_stream = itertools.islice(raw_stream, limit)
+        merge_s = 0.0
 
         with Progress(
             SpinnerColumn(),
@@ -93,17 +102,27 @@ def index_cmd(
             console=stderr_console,
             transient=True,
         ) as progress:
-            task = progress.add_task("Streaming & indexing corpus...", total=None)
+            task = progress.add_task(
+                f"Indexing corpus ({executor}, workers={workers})...",
+                total=None,
+            )
 
-            def _tracked_stream() -> Iterable[Document]:
-                count = 0
-                for doc in raw_stream:
-                    count += 1
-                    if count % 100 == 0:
-                        progress.update(task, description=f"Indexed {count} documents...")
-                    yield doc
+            if corpus.is_dir():
+                doc_paths = sorted(p for p in corpus.rglob("*.txt") if p.is_file())
+                if limit is not None:
+                    doc_paths = doc_paths[:limit]
+                ix, merge_s = build_parallel(
+                    doc_paths,
+                    workers=workers,
+                    executor=executor,
+                    store_positions=positions,
+                )
+            else:
+                raw_stream: Iterable[Document] = iter_documents(corpus)
+                if limit is not None:
+                    raw_stream = itertools.islice(raw_stream, limit)
+                ix = Index.build(raw_stream, store_positions=positions)
 
-            ix = Index.build(_tracked_stream(), store_positions=positions)
             progress.update(task, description="Saving index to disk...")
             save(ix, out, fmt=fmt)
 
@@ -113,7 +132,8 @@ def index_cmd(
 
         stdout_console.print(
             f"[green]Indexed[/green] {ix.num_docs} docs ({len(ix)} terms) -> [bold]{out}[/bold] "
-            f"in {elapsed_ms:.1f} ms (peak RAM: {peak / 1024:.1f} KiB)"
+            f"[{executor}, w={workers}] in {elapsed_ms:.1f} ms "
+            f"(merge: {merge_s * 1000:.1f} ms, peak RAM: {peak / 1024:.1f} KiB)"
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
         stderr_console.print(f"[red]Error:[/red] {exc}")
