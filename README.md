@@ -1,4 +1,4 @@
-# `findex` — Streaming Inverted-Index Search Engine (Labs 01–04)
+# `findex` — Streaming Inverted-Index Search Engine (Labs 01–06)
 
 ![CI](https://github.com/LuckyGodser/findex/actions/workflows/ci.yml/badge.svg)
 
@@ -120,6 +120,9 @@ uv build
 
 - **Test suite:** Covers Unicode/NFC tokenization, lazy corpus streaming, malformed UTF-8/JSONL recovery, two-pointer merge vs. set oracles (including Hypothesis property-based tests), `Index` dunder protocols (`len`, `in`, `[]`, `iter`, `repr`), `open_index` context manager cleanup, recursive-descent query AST equality, BM25/TF-IDF ranking sanity checks, snippet highlighting, cache hits, and `Typer` CLI commands (`index`, `search --json`, `stats`).
 - **Deliberately excluded from coverage:** `if __name__ == "__main__":` module entry guards.
+
+---
+
 ## Lab 05: Parallel Indexing, Concurrency, and the GIL
 
 ### Machine & Methodology
@@ -167,3 +170,38 @@ uv build
    Running with `sys._is_gil_enabled() == False` immediately exposed a classic data race that the GIL had previously masked:
    - **Observed bug & fix:** In a shared-counter stress test (`8 threads × 250,000 increments = 2,000,000`), standard CPython yielded `2,000,000` because thread switches rarely interleaved inside short bytecode sequences. On `3.13.18t`, true simultaneous execution across cores caused lost read-modify-write updates (`Unsafe = 666,390` — over 66% of updates lost!). Wrapping the critical section in `threading.Lock()` (or isolating worker state in independent `PartialIndex` objects) restored the exact `2,000,000` count.
    - **Experimental 3.13t overhead:** On `3.13.18t`, multi-threaded indexing (`2–8` threads) degrades (`0.74×` → `0.21×`) due to experimental PEP 703 biased reference counting, per-dict critical-section locking, and heap allocator contention when 8 threads simultaneously allocate millions of `Posting` tuples and string keys on Windows.
+
+---
+
+## Lab 06: Asynchronous Web Crawler (`asyncio`)
+
+### Crawling Ethics & Politeness Policy
+- **Target & Permission:** Benchmarked against a self-hosted local HTTP mirror (`127.0.0.1`) simulating realistic 30 ms network latency and transient rate limits (`429 Retry-After`), ensuring zero external load and 100% explicit permission.
+- **Identification:** Every request sends an honest `User-Agent` header (`findex-crawler/0.6 (+https://github.com/LuckyGodser/findex)`).
+- **Politeness Controls:** Per-host `robots.txt` rules cached via `RobotsCache` (`urllib.robotparser`), strict domain allowlist (`allowed_domains`), global and per-host `asyncio.Semaphore` bounds, per-host minimum delay between hits, and a hard `--max-pages` budget.
+
+### Concurrency Benchmark (`max_pages = 200`)
+
+| Concurrency | Pages | Wall (s) | Pages/s | Errors | Peak RSS (MB) |
+|---|---:|---:|---:|---:|---:|
+| 1 (effectively sequential) | 200 | 9.326 | 21.4 | 0 | 3.1 |
+| 5 | 200 | 3.300 | 60.6 | 0 | 3.8 |
+| 20 | 200 | 3.283 | 60.9 | 0 | 3.9 |
+
+### Architectural Analysis: Event Loop, Politeness Trade-Offs, and Failure Handling
+
+1. **Why Concurrent Coroutines in One Thread Beat Lab 5's Approach for Crawling:**
+   Web crawling is overwhelmingly **I/O-bound**: ~95%+ of wall time is spent waiting for remote sockets to respond. In Lab 5, `ProcessPoolExecutor` paid heavy interpreter `spawn` and IPC pickling costs to parallelize CPU-bound tokenization, while OS threads carried per-thread stack overhead and preemptive context switching. With `asyncio`, a single thread and a single `httpx.AsyncClient` connection pool overlap concurrent socket waits cooperatively—boosting throughput nearly **2.84×** (`21.4` → `60.9 pages/s`) while keeping peak RSS virtually flat (`3.1 MB` → `3.9 MB`). Beyond concurrency 5, throughput plateaus around `~61 pages/s` because the single-origin local `ThreadingHTTPServer` and BFS frontier discovery from one seed URL become the upstream bottleneck.
+
+2. **What Per-Host Limits Cost — and Why They Are Essential:**
+   Bounding concurrency per host (`--per-host`) and enforcing a minimum inter-request delay (`--delay`) intentionally throttle throughput below the raw network ceiling when crawling a single domain. Without per-host limits, an async crawler acts as a denial-of-service flood against a single origin server, triggering HTTP `429` bans or exhausting target connection pools. Keeping per-host bounds makes the crawler polite and sustainable on real sites while still overlapping latency across multiple concurrent slots or multiple hosts.
+
+3. **Where the Event Loop Would Have Blocked If Indexing Ran Inline:**
+   Because `asyncio` uses cooperative scheduling on a single thread, calling CPU-bound tokenization or `Index.build()` directly inside a worker coroutine (without `await`) would starve the event loop: in-flight sockets would miss reads, timeouts would fire spuriously, and throughput would drop to sequential execution. Instead, `findex crawl` streams each `Page` incrementally to `data/crawl.jsonl` as an `AsyncIterator[Page]`, keeping HTML indexing completely outside the event loop (`findex index data/crawl.jsonl`).
+
+4. **Handled Transient Failure (`HTTP 429` with `Retry-After`):**
+   During the crawl, `/page/7` intentionally returned `HTTP 429 Too Many Requests` with `Retry-After: 0.05`. `fetch()` logged the retryable status, respected the `Retry-After` cooldown via `await asyncio.sleep(0.05)` without blocking sibling workers, retried (`attempt 2/4`), and completed all 200 pages with zero errors:
+   ```text
+   WARNING findex.crawler.fetch: Retryable HTTP 429 for http://127.0.0.1:58037/page/7 (attempt 1/4); sleeping 0.05s
+   status=200 bytes=356 elapsed_ms=41.3 attempts=1 url=http://127.0.0.1:58037/page/0
+   ```

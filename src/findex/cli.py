@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import logging
@@ -16,10 +17,13 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.live import Live
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from findex.corpus import iter_documents
+from findex.crawler.crawl import CrawlStats, crawl
+from findex.crawler.fetch import CrawlLogRecord, write_crawl_log
 from findex.index import ExecutorName, Index, build_parallel, open_index
 from findex.models import Document
 from findex.query import EngineMode, QuerySyntaxError
@@ -59,6 +63,98 @@ def root_callback(
 ) -> None:
     """Configure application-wide stderr logging once."""
     _configure_logging(verbose)
+
+
+def _render_crawl_table(stats: CrawlStats, seed_url: str, max_pages: int) -> Table:
+    table = Table(title=f"Crawling {seed_url} (budget: {max_pages} pages)")
+    table.add_column("Metric", style="bold cyan")
+    table.add_column("Value", justify="right", style="green")
+    table.add_row("Pages fetched", f"{stats.pages_fetched} / {max_pages}")
+    table.add_row("Throughput", f"{stats.pages_per_sec:.2f} pages/s")
+    table.add_row("In-flight requests", str(stats.in_flight))
+    table.add_row("Frontier queue depth", str(stats.queue_depth))
+    table.add_row("Errors", str(stats.errors))
+    table.add_row("Downloaded", f"{stats.bytes_downloaded / 1024:.1f} KiB")
+    return table
+
+
+@app.command("crawl")
+def crawl_cmd(
+    seed_url: Annotated[str, typer.Argument(help="Starting seed URL to crawl.")],
+    max_pages: Annotated[
+        int,
+        typer.Option("--max-pages", "-m", min=1, help="Maximum number of pages to fetch."),
+    ] = 500,
+    concurrency: Annotated[
+        int,
+        typer.Option("--concurrency", "-c", min=1, help="Maximum concurrent in-flight requests."),
+    ] = 10,
+    per_host: Annotated[
+        int,
+        typer.Option("--per-host", help="Maximum concurrent requests per host."),
+    ] = 2,
+    delay: Annotated[
+        float,
+        typer.Option("--delay", min=0.0, help="Minimum delay (seconds) between same-host hits."),
+    ] = 0.1,
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Destination JSON-lines (.jsonl) corpus file."),
+    ] = Path("data/crawl.jsonl"),
+    log_file: Annotated[
+        Path,
+        typer.Option("--log", help="Destination per-URL crawl log file."),
+    ] = Path("crawl.log"),
+    debug: Annotated[
+        bool,
+        typer.Option("--debug", help="Run asyncio event loop in debug mode."),
+    ] = False,
+) -> None:
+    """Politely crawl web pages starting from SEED_URL and stream them to JSONL."""
+    stats = CrawlStats()
+    records: list[CrawlLogRecord] = []
+
+    async def _run_crawl() -> None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with (
+            out.open("w", encoding="utf-8") as handle,
+            Live(
+                _render_crawl_table(stats, seed_url, max_pages),
+                console=stderr_console,
+                refresh_per_second=8,
+                transient=True,
+            ) as live,
+        ):
+            async for page in crawl(
+                [seed_url],
+                max_pages=max_pages,
+                concurrency=concurrency,
+                per_host=per_host,
+                min_delay=delay,
+                stats=stats,
+                log_records=records,
+            ):
+                payload = {
+                    "url": page.url,
+                    "title": page.title,
+                    "text": page.text,
+                    "fetched_at": page.fetched_at,
+                }
+                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                handle.flush()
+                live.update(_render_crawl_table(stats, seed_url, max_pages))
+
+    try:
+        asyncio.run(_run_crawl(), debug=debug)
+        write_crawl_log(log_file, records)
+        stdout_console.print(
+            f"[green]Crawled[/green] {stats.pages_fetched} pages in {stats.elapsed_s:.2f}s "
+            f"({stats.pages_per_sec:.2f} pages/s, errors={stats.errors}) -> "
+            f"[bold]{out}[/bold] (log: {log_file})"
+        )
+    except (ValueError, OSError) as exc:
+        stderr_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("index")
