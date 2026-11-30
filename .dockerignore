@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.hypothesis
+data
+docs
+tests
+*.bin
+*.pkl
+crawl.log
+LAB*_README_AND_REFLECTION.md

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+import uvicorn
 from rich.console import Console
 from rich.live import Live
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
@@ -76,6 +77,38 @@ def _render_crawl_table(stats: CrawlStats, seed_url: str, max_pages: int) -> Tab
     table.add_row("Errors", str(stats.errors))
     table.add_row("Downloaded", f"{stats.bytes_downloaded / 1024:.1f} KiB")
     return table
+
+
+@app.command("serve")
+def serve_cmd(
+    index_path: Annotated[
+        Path,
+        typer.Argument(help="Path to a saved binary/pickle index file."),
+    ] = Path("index.bin"),
+    host: Annotated[
+        str,
+        typer.Option("--host", "-h", help="Bind interface address."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", "-p", min=1, max=65535, help="Bind TCP port."),
+    ] = 8000,
+    reload: Annotated[
+        bool,
+        typer.Option("--reload", help="Enable auto-reload during development."),
+    ] = False,
+) -> None:
+    """Serve the inverted index over HTTP with FastAPI and Uvicorn."""
+    if not index_path.exists():
+        stderr_console.print(f"[red]Error:[/red] Index file not found: {index_path}")
+        raise typer.Exit(code=1)
+
+    os.environ["FINDEX_INDEX_PATH"] = str(index_path.resolve())
+    stdout_console.print(
+        f"[green]Serving[/green] [bold]{index_path}[/bold] at "
+        f"[cyan]http://{host}:{port}[/cyan] (OpenAPI docs: /docs)"
+    )
+    uvicorn.run("findex.api:app", host=host, port=port, reload=reload)
 
 
 @app.command("crawl")
