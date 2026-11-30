@@ -1,8 +1,8 @@
-# `findex` — Streaming Inverted-Index Search Engine (Labs 01–06)
+# `findex` — Streaming Inverted-Index Search Engine (Labs 01–07)
 
 ![CI](https://github.com/LuckyGodser/findex/actions/workflows/ci.yml/badge.svg)
 
-A memory-conscious search engine built from first principles in Python (`src/` layout, `uv`-managed, strictly typed for `pyright`, tested with `pytest` and `Hypothesis`, and packaged as a `typer` + `rich` CLI).
+A memory-conscious search engine built from first principles in Python (`src/` layout, `uv`-managed, strictly typed for `pyright`, tested with `pytest` and `Hypothesis`, and packaged as a `typer` + `rich` CLI and `FastAPI` web service).
 
 **Author:** Oleksandr Soroka (Group Ба-272-23-1-ЛЕ, Kyiv Aviation Institute)
 
@@ -24,8 +24,9 @@ uv run findex index data/ --out index.bin --positions
 uv run findex search index.bin 'turbofan AND (stall OR surge) NOT "event loop"' --k 5
 uv run findex search index.bin '"fly-by-wire" airspeed' --scorer tfidf --json
 
-# 5. Inspect index statistics
+# 5. Inspect index statistics or start the HTTP search service
 uv run findex stats index.bin
+uv run findex serve index.bin --host 127.0.0.1 --port 8000
 ```
 
 ---
@@ -205,3 +206,49 @@ uv build
    WARNING findex.crawler.fetch: Retryable HTTP 429 for http://127.0.0.1:58037/page/7 (attempt 1/4); sleeping 0.05s
    status=200 bytes=356 elapsed_ms=41.3 attempts=1 url=http://127.0.0.1:58037/page/0
    ```
+
+---
+
+## Lab 07: HTTP Search Service (`FastAPI`, `Uvicorn` & `Docker`)
+
+### API Surface & CLI Entrypoint
+- **CLI command:** `uv run findex serve index.bin --host 127.0.0.1 --port 8000`
+- **Endpoints:**
+  - `GET /` — Interactive browser search UI with instant snippet highlighting, scorer switch (`BM25` / `TF-IDF`), and document inspection modal.
+  - `GET /health` — Service liveness, uptime, and loaded index status (`200 OK` / `503` when uninitialized).
+  - `GET /stats?top=15` — Document count, total tokens, vocabulary size, average document length, and top-frequency terms.
+  - `GET /search?q=...&k=10&scorer=bm25&engine=merge` — Ranked search returning JSON hits, query latency (`elapsed_ms`), and `X-Process-Time-Ms` response header (`400` on invalid boolean syntax, `422` on invalid query parameters).
+  - `GET /docs/{doc_id}` — Document metadata and source text retrieval (`404` on unknown `doc_id`).
+  - `GET /docs` — Auto-generated OpenAPI / Swagger interactive schema.
+
+### HTTP Latency & Throughput Benchmark (`N = 300` requests/level)
+
+| Concurrency | Requests | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 300 | 166.8 | 6.12 | 9.16 | 10.85 | 0 |
+| 10 | 300 | 111.6 | 71.64 | 180.62 | 236.45 | 0 |
+| 50 | 300 | 73.4 | 414.05 | 1617.88 | 2517.14 | 0 |
+
+### Container Deployment (`Docker`)
+
+```bash
+# Build the multi-stage non-root image
+docker build -t findex:0.7.0 .
+
+# Run with an existing local index mounted read-only (or omit -v to auto-build the 1,000-doc corpus)
+docker run --rm -p 8000:8000 -v "${PWD}/index.bin:/app/data/index.bin:ro" findex:0.7.0
+
+# Or via Docker Compose
+docker compose up --build
+```
+
+### Architectural Notes: Lifespan, Event-Loop Queueing, and Container Design
+
+1. **Lifespan Index Loading vs. Per-Request Disk I/O:**
+   Deserializing `index.bin` (~1.75 MB, 1,000 documents) takes ~210 ms of disk I/O and allocation. Loading the `Index` once inside FastAPI's `@asynccontextmanager` `lifespan` hook keeps postings arrays resident in memory across requests, yielding `6.12 ms` median latency (`166.8 req/s`) at concurrency 1 and cleanly releasing cached properties (`index.close()`) on shutdown.
+
+2. **Cooperative Event Loop Behavior & Tail Latency (`p50` vs. `p99`):**
+   `Uvicorn` handles HTTP sockets asynchronously on a single `asyncio` event loop while `search()` performs synchronous in-memory postings intersection and BM25/TF-IDF scoring (~6 ms per query). When concurrency increases from `1` to `10` and `50` against a single worker process, concurrent arrivals queue behind the single event loop thread (Little's Law, $L = \lambda W$), increasing `p50` (`6.12 ms` → `71.64 ms` → `414.05 ms`) and `p99` (`10.85 ms` → `236.45 ms` → `2517.14 ms`) while maintaining `0` dropped requests. In production, CPU-bound search evaluation can be offloaded via `asyncio.to_thread()` or scaled horizontally across multiple Uvicorn worker processes (`--workers N`).
+
+3. **Multi-Stage Non-Root Docker Image:**
+   The `Dockerfile` uses a two-stage build (`builder` installs the wheel via `uv` into system site-packages; `runtime` copies only runtime artifacts onto `python:3.12-slim` without build caches), runs as unprivileged user `findex` (`UID 10001`), exposes port `8000`, and defines a native `HEALTHCHECK` against `/health`.
