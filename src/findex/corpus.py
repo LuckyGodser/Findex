@@ -29,7 +29,7 @@ def _iter_jsonl_file(path: Path, start_id: int) -> Iterator[Document]:
             if not isinstance(payload, dict):
                 log.warning("Skipping non-object JSON line at %s:%d", path, line_no)
                 continue
-            raw_text = payload.get("text", "")
+            raw_text: object = cast(dict[str, Any], payload).get("text", "")
             text = raw_text if isinstance(raw_text, str) else str(raw_text)
             raw_title: object = cast(dict[str, Any], payload).get("title")
             title = (
