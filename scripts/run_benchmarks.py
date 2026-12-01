@@ -76,10 +76,12 @@ def main() -> None:
         print("| Format | File size | Save time | Load time |")
         print("|---|---:|---:|---:|")
         print(
-            f"| Custom binary (`array('I')`) | {p_bin.stat().st_size / 1024:.1f} KiB | {sb_ms:.2f} ms | {lb_ms:.2f} ms |"
+            f"| Custom binary (`array('I')`) | {p_bin.stat().st_size / 1024:.1f} KiB | "
+            f"{sb_ms:.2f} ms | {lb_ms:.2f} ms |"
         )
         print(
-            f"| Python `pickle` | {p_pkl.stat().st_size / 1024:.1f} KiB | {sp_ms:.2f} ms | {lp_ms:.2f} ms |"
+            f"| Python `pickle` | {p_pkl.stat().st_size / 1024:.1f} KiB | "
+            f"{sp_ms:.2f} ms | {lp_ms:.2f} ms |"
         )
 
     # Merge vs Set benchmark

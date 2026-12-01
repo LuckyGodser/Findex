@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 from findex.models import Document
 
@@ -30,7 +31,7 @@ def _iter_jsonl_file(path: Path, start_id: int) -> Iterator[Document]:
                 continue
             raw_text = payload.get("text", "")
             text = raw_text if isinstance(raw_text, str) else str(raw_text)
-            raw_title = payload.get("title")
+            raw_title: object = cast(dict[str, Any], payload).get("title")
             title = (
                 raw_title
                 if isinstance(raw_title, str) and raw_title.strip()

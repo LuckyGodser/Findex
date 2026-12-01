@@ -1,4 +1,4 @@
-"""Unicode-aware streaming tokenizer.
+r"""Unicode-aware streaming tokenizer.
 
 Tokenization policy:
 1. Normalize input with Unicode NFC (`unicodedata.normalize("NFC", text)`) so canonically
