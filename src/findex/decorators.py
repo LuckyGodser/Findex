@@ -14,7 +14,7 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-def timed(fn: Callable[P, R]) -> Callable[P, R]:
+def timed[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     """Log wall-clock execution time of a function at DEBUG level."""
 
     @functools.wraps(fn)

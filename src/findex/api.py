@@ -7,11 +7,11 @@ import logging
 import os
 import time
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -375,9 +375,12 @@ def _read_document_text(raw_path: str) -> str | None:
                 for idx, line in enumerate(handle, start=1):
                     if idx == target_line:
                         try:
-                            payload = json.loads(line)
-                            if isinstance(payload, dict) and isinstance(payload.get("text"), str):
-                                return payload["text"]
+                            parsed: object = json.loads(line)
+                            if isinstance(parsed, dict):
+                                record = cast(dict[str, Any], parsed)
+                                text_val = record.get("text")
+                                if isinstance(text_val, str):
+                                    return text_val
                         except json.JSONDecodeError:
                             return None
                         break
@@ -401,7 +404,7 @@ def create_app(
     )
 
     @asynccontextmanager
-    async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_application: FastAPI) -> AsyncGenerator[None, None]:
         state.started_at = time.monotonic()
         owns_index = False
         if state.index is None:

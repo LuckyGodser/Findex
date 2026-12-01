@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 
 from findex.index import Index, open_index
 from findex.models import Document, Posting
-from findex.query import And, Not, Or, Phrase, QuerySyntaxError, Term, parse_query
+from findex.query import And, Or, Phrase, QuerySyntaxError, Term, parse_query
 from findex.scoring import BM25, Scorer, TfIdf
 from findex.search import _cached_candidate_eval, extract_snippet, search
 from findex.store import load, save

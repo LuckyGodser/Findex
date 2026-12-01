@@ -10,7 +10,7 @@ import os
 import time
 import tracemalloc
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -135,13 +135,16 @@ def merge(partials: Iterable[PartialIndex]) -> Index:
             merged_postings[term].extend(plist)
 
     final_postings: dict[str, list[Posting]] = {}
-    for term, plist in merged_postings.items():
+    for term in sorted(merged_postings.keys()):
+        plist = merged_postings[term]
         plist.sort(key=lambda p: p.doc_id)
         final_postings[term] = plist
 
+    sorted_meta = {doc_id: merged_meta[doc_id] for doc_id in sorted(merged_meta.keys())}
+
     return Index(
         final_postings,
-        merged_meta,
+        sorted_meta,
         has_positions=True if has_positions is None else has_positions,
     )
 
@@ -313,7 +316,7 @@ class Index(Mapping[str, list[Posting]]):
 
 
 @contextmanager
-def open_index(path: Path) -> Iterator[Index]:
+def open_index(path: Path) -> Generator[Index, None, None]:
     """Context manager loading an Index from disk and guaranteeing cleanup on exit."""
     from findex.store import load
 

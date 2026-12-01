@@ -109,7 +109,7 @@ class _MirrorHandler(BaseHTTPRequestHandler):
             f"<p>Page {page_idx} covers asyncio TaskGroup, semaphores, rate limiting, "
             f"and inverted index retrieval pipelines in Python.</p>"
             f"{''.join(next_links)}</body></html>"
-        ).encode("utf-8")
+        ).encode()
 
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
