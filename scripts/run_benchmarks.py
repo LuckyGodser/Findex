@@ -12,7 +12,13 @@ from findex.merge import merge_and, set_and
 from findex.scoring import BM25, TfIdf
 from findex.search import search
 from findex.stats import compute_stats_eager, compute_stats_lazy
-from findex.store import benchmark_postings_representations, load_binary, load_pickle, save_binary, save_pickle
+from findex.store import (
+    benchmark_postings_representations,
+    load_binary,
+    load_pickle,
+    save_binary,
+    save_pickle,
+)
 
 
 def main() -> None:
@@ -69,8 +75,12 @@ def main() -> None:
         print("\n### Lab 02: Serialization Formats\n")
         print("| Format | File size | Save time | Load time |")
         print("|---|---:|---:|---:|")
-        print(f"| Custom binary (`array('I')`) | {p_bin.stat().st_size / 1024:.1f} KiB | {sb_ms:.2f} ms | {lb_ms:.2f} ms |")
-        print(f"| Python `pickle` | {p_pkl.stat().st_size / 1024:.1f} KiB | {sp_ms:.2f} ms | {lp_ms:.2f} ms |")
+        print(
+            f"| Custom binary (`array('I')`) | {p_bin.stat().st_size / 1024:.1f} KiB | {sb_ms:.2f} ms | {lb_ms:.2f} ms |"
+        )
+        print(
+            f"| Python `pickle` | {p_pkl.stat().st_size / 1024:.1f} KiB | {sp_ms:.2f} ms | {lp_ms:.2f} ms |"
+        )
 
     # Merge vs Set benchmark
     sorted_terms = sorted(ix.keys(), key=lambda t: ix.df(t))

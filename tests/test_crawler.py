@@ -18,7 +18,7 @@ from findex.search import search
 
 def test_canonicalize_url_normalization() -> None:
     assert (
-        canonicalize_url("HTTPS://Example.COM:443/docs/api/#section-2?b=2&a=1")
+        canonicalize_url("HTTPS://Example.COM:443/docs/api/?b=2&a=1#section-2")
         == "https://example.com/docs/api?a=1&b=2"
     )
     assert canonicalize_url("http://example.com:80/guide/") == "http://example.com/guide"
@@ -166,31 +166,29 @@ def test_crawl_frontier_dedup_robots_max_pages_and_jsonl_indexing(tmp_path: Path
         records: list[CrawlLogRecord] = []
         transport = httpx.MockTransport(handler)
 
-        async with (
-            httpx.AsyncClient(transport=transport) as client,
-            jsonl_path.open("w", encoding="utf-8") as handle,
-        ):
-            async for page in crawl(
-                ["https://example.org/"],
-                max_pages=3,
-                concurrency=4,
-                per_host=2,
-                min_delay=0.0,
-                client=client,
-                stats=stats,
-                log_records=records,
-            ):
-                handle.write(
-                    json.dumps(
-                        {
-                            "url": page.url,
-                            "title": page.title,
-                            "text": page.text,
-                            "fetched_at": page.fetched_at,
-                        }
+        with jsonl_path.open("w", encoding="utf-8") as handle:
+            async with httpx.AsyncClient(transport=transport) as client:
+                async for page in crawl(
+                    ["https://example.org/"],
+                    max_pages=3,
+                    concurrency=4,
+                    per_host=2,
+                    min_delay=0.0,
+                    client=client,
+                    stats=stats,
+                    log_records=records,
+                ):
+                    handle.write(
+                        json.dumps(
+                            {
+                                "url": page.url,
+                                "title": page.title,
+                                "text": page.text,
+                                "fetched_at": page.fetched_at,
+                            }
+                        )
+                        + "\n"
                     )
-                    + "\n"
-                )
 
         assert stats.pages_fetched == 3
         assert "/secret" not in fetched_paths

@@ -61,7 +61,10 @@ def build_partial(
 
     for doc_id, file_path in enumerate(doc_paths, start=start_doc_id):
         text = file_path.read_text(encoding="utf-8")
-        title = file_path.stem
+        title = next(
+            (line.strip() for line in text.splitlines() if line.strip()),
+            file_path.stem,
+        )
         rel_path = str(file_path)
 
         if store_positions:

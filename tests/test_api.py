@@ -22,7 +22,7 @@ def _build_sample_corpus(tmp_path: Path) -> tuple[Index, Path]:
         (
             "doc1.txt",
             "Fly-By-Wire Control Laws",
-            "Primary flight control computer airspeed envelope protection.",
+            "Primary fly-by-wire flight control computer airspeed envelope protection.",
         ),
         (
             "doc2.txt",

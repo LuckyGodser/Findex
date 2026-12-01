@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="758" viewBox="0 0 1100 758">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<text x="20" y="32" fill="#f8fafc" font-family="monospace" font-size="16" font-weight="bold">findex cProfile Cumulative Flame Chart (Index + Search)</text>
+<rect x="20" y="56" width="1060.0" height="24" rx="4" fill="#ef4444" fill-opacity="0.85"/>
+<text x="28" y="72" fill="#f8fafc" font-family="monospace" font-size="12">decorators.py:20 wrapper — cum=9888.96ms self=0.08ms (2x)</text>
+<rect x="20" y="84" width="1058.4" height="24" rx="4" fill="#f97316" fill-opacity="0.85"/>
+<text x="28" y="100" fill="#f8fafc" font-family="monospace" font-size="12">index.py:261 build — cum=9873.70ms self=278.18ms (1x)</text>
+<rect x="20" y="112" width="947.8" height="24" rx="4" fill="#eab308" fill-opacity="0.85"/>
+<text x="28" y="128" fill="#f8fafc" font-family="monospace" font-size="12">corpus.py:61 iter_documents — cum=8842.21ms self=6.01ms (1001x)</text>
+<rect x="20" y="140" width="904.1" height="24" rx="4" fill="#38bdf8" fill-opacity="0.85"/>
+<text x="28" y="156" fill="#f8fafc" font-family="monospace" font-size="12">corpus.py:48 _read_txt_file — cum=8434.74ms self=32.71ms (1000x)</text>
+<rect x="20" y="168" width="897.1" height="24" rx="4" fill="#818cf8" fill-opacity="0.85"/>
+<text x="28" y="184" fill="#f8fafc" font-family="monospace" font-size="12">__init__.py:773 read_bytes — cum=8369.13ms self=10.42ms (1000x)</text>
+<rect x="20" y="196" width="879.3" height="24" rx="4" fill="#34d399" fill-opacity="0.85"/>
+<text x="28" y="212" fill="#f8fafc" font-family="monospace" font-size="12">__init__.py:763 open — cum=8202.98ms self=4.16ms (1010x)</text>
+<rect x="20" y="224" width="878.8" height="24" rx="4" fill="#ef4444" fill-opacity="0.85"/>
+<text x="28" y="240" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;built-in method _io.open&gt; — cum=8198.82ms self=8196.79ms (1010x)</text>
+<rect x="20" y="252" width="66.2" height="24" rx="4" fill="#f97316" fill-opacity="0.85"/>
+<text x="28" y="268" fill="#f8fafc" font-family="monospace" font-size="12">tokenize.py:39 tokenize_with_positions — cum=617.67ms self=337.89ms (177501x)</text>
+<rect x="20" y="280" width="39.9" height="24" rx="4" fill="#eab308" fill-opacity="0.85"/>
+<text x="28" y="296" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;built-in method builtins.sorted&gt; — cum=372.46ms self=1.63ms (14x)</text>
+<rect x="20" y="308" width="38.4" height="24" rx="4" fill="#38bdf8" fill-opacity="0.85"/>
+<text x="28" y="324" fill="#f8fafc" font-family="monospace" font-size="12">corpus.py:80 &lt;genexpr&gt; — cum=358.68ms self=3.82ms (1001x)</text>
+<rect x="20" y="336" width="30.5" height="24" rx="4" fill="#818cf8" fill-opacity="0.85"/>
+<text x="28" y="352" fill="#f8fafc" font-family="monospace" font-size="12">__init__.py:685 is_file — cum=284.55ms self=1.34ms (1011x)</text>
+<rect x="20" y="364" width="30.4" height="24" rx="4" fill="#34d399" fill-opacity="0.85"/>
+<text x="28" y="380" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;built-in method nt._path_isfile&gt; — cum=283.21ms self=278.37ms (1011x)</text>
+<rect x="20" y="392" width="8.4" height="24" rx="4" fill="#ef4444" fill-opacity="0.85"/>
+<text x="28" y="408" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;method &#x27;read&#x27; of &#x27;_io.FileIO&#x27; objects&gt; — cum=78.69ms self=78.69ms (1000x)</text>
+<rect x="20" y="420" width="8.1" height="24" rx="4" fill="#f97316" fill-opacity="0.85"/>
+<text x="28" y="436" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;method &#x27;__exit__&#x27; of &#x27;_io._IOBase&#x27; objects&gt; — cum=75.20ms self=75.20ms (1010x)</text>
+<rect x="20" y="448" width="8.0" height="24" rx="4" fill="#eab308" fill-opacity="0.85"/>
+<text x="28" y="464" fill="#f8fafc" font-family="monospace" font-size="12">glob.py:495 select_recursive — cum=58.01ms self=0.98ms (1001x)</text>
+<rect x="20" y="476" width="8.0" height="24" rx="4" fill="#38bdf8" fill-opacity="0.85"/>
+<text x="28" y="492" fill="#f8fafc" font-family="monospace" font-size="12">glob.py:551 scandir — cum=53.03ms self=38.89ms (2x)</text>
+<rect x="20" y="504" width="8.0" height="24" rx="4" fill="#818cf8" fill-opacity="0.85"/>
+<text x="28" y="520" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;method &#x27;append&#x27; of &#x27;list&#x27; objects&gt; — cum=48.35ms self=48.35ms (260312x)</text>
+<rect x="20" y="532" width="8.0" height="24" rx="4" fill="#34d399" fill-opacity="0.85"/>
+<text x="28" y="548" fill="#f8fafc" font-family="monospace" font-size="12">glob.py:503 select_recursive_step — cum=44.19ms self=0.61ms (1x)</text>
+<rect x="20" y="560" width="8.0" height="24" rx="4" fill="#ef4444" fill-opacity="0.85"/>
+<text x="28" y="576" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;method &#x27;group&#x27; of &#x27;re.Match&#x27; objects&gt; — cum=42.92ms self=42.92ms (176504x)</text>
+<rect x="20" y="588" width="8.0" height="24" rx="4" fill="#f97316" fill-opacity="0.85"/>
+<text x="28" y="604" fill="#f8fafc" font-family="monospace" font-size="12">tokenize.py:34 normalize_text — cum=28.74ms self=2.31ms (1003x)</text>
+<rect x="20" y="616" width="8.0" height="24" rx="4" fill="#eab308" fill-opacity="0.85"/>
+<text x="28" y="632" fill="#f8fafc" font-family="monospace" font-size="12">__init__.py:454 suffix — cum=28.50ms self=3.42ms (1010x)</text>
+<rect x="20" y="644" width="8.0" height="24" rx="4" fill="#38bdf8" fill-opacity="0.85"/>
+<text x="28" y="660" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;method &#x27;start&#x27; of &#x27;re.Match&#x27; objects&gt; — cum=24.12ms self=24.12ms (176511x)</text>
+<rect x="20" y="672" width="8.0" height="24" rx="4" fill="#818cf8" fill-opacity="0.85"/>
+<text x="28" y="688" fill="#f8fafc" font-family="monospace" font-size="12">__init__.py:398 name — cum=23.82ms self=1.24ms (1010x)</text>
+<rect x="20" y="700" width="8.0" height="24" rx="4" fill="#34d399" fill-opacity="0.85"/>
+<text x="28" y="716" fill="#f8fafc" font-family="monospace" font-size="12">~:0 &lt;method &#x27;end&#x27; of &#x27;re.Match&#x27; objects&gt; — cum=22.83ms self=22.83ms (176514x)</text>
+</svg>

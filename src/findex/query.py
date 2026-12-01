@@ -70,7 +70,9 @@ class Phrase(QueryNode):
         if len(self.terms) == 1:
             return index.doc_ids_for(self.terms[0])
         if not index.has_positions:
-            raise ValueError("Index was built without positions; phrase queries require --positions")
+            raise ValueError(
+                "Index was built without positions; phrase queries require --positions"
+            )
 
         # First narrow candidate documents using postings intersection.
         candidates = index.doc_ids_for(self.terms[0])
@@ -95,7 +97,9 @@ class Phrase(QueryNode):
             starts = postings_by_term[0][doc_id]
             ok = True
             for offset in range(1, len(self.terms)):
-                starts = merge_phrase_positions(starts, postings_by_term[offset][doc_id], gap=offset)
+                starts = merge_phrase_positions(
+                    starts, postings_by_term[offset][doc_id], gap=offset
+                )
                 if not starts:
                     ok = False
                     break

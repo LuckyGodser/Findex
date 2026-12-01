@@ -24,9 +24,7 @@ def test_iter_documents_lazy_first_item(sample_corpus_dir: Path) -> None:
 def test_iter_documents_jsonl_and_bad_utf8(tmp_path: Path) -> None:
     jsonl_path = tmp_path / "notes.jsonl"
     jsonl_path.write_text(
-        '{"title": "Note A", "text": "First entry"}\n'
-        "invalid json line\n"
-        '{"text": "Second entry"}\n',
+        '{"title": "Note A", "text": "First entry"}\ninvalid json line\n{"text": "Second entry"}\n',
         encoding="utf-8",
     )
     docs = list(iter_documents(jsonl_path))

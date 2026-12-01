@@ -199,7 +199,9 @@ def main() -> None:
     print(f"CPU: {platform.processor() or platform.machine()} ({cpu_cores} logical cores)")
     print(f"Python: {sys.version.split()[0]} | GIL enabled: {gil_enabled} | Docs: {len(paths)}\n")
 
-    print("| Executor | Workers | Wall (s, median) | CPU (s) | Peak RSS (MB) | Merge (s) | Speedup |")
+    print(
+        "| Executor | Workers | Wall (s, median) | CPU (s) | Peak RSS (MB) | Merge (s) | Speedup |"
+    )
     print("|---|---:|---:|---:|---:|---:|---:|")
     for ex, w, wall, cpu, rss, merge_s, sp in rows:
         print(f"| {ex} | {w} | {wall:.3f} | {cpu:.3f} | {rss:.1f} | {merge_s:.3f} | {sp:.2f}x |")

@@ -164,9 +164,7 @@ def main() -> None:
 
         for conc in (1, 10, 50):
             runs = [
-                asyncio.run(
-                    _run_load(base_url, concurrency=conc, total_requests=total_requests)
-                )
+                asyncio.run(_run_load(base_url, concurrency=conc, total_requests=total_requests))
                 for _ in range(3)
             ]
             med_rps = statistics.median(r[0] for r in runs)

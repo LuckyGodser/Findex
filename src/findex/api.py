@@ -1,4 +1,4 @@
-"""FastAPI HTTP search service and lightweight browser UI for `findex`."""
+"""FastAPI HTTP search service and interactive Web UI for `findex` (keyword + hybrid)."""
 
 from __future__ import annotations
 
@@ -22,12 +22,15 @@ from starlette.middleware.base import RequestResponseEndpoint
 from findex.index import Index
 from findex.query import EngineMode, QuerySyntaxError
 from findex.scoring import BM25, Scorer, TfIdf
-from findex.search import ScorerName, search
+from findex.search import ScorerName, SearchMode, get_numpy_view, search
+from findex.semantic import SemanticIndex
 from findex.store import load
+from findex.vector_index import NumpyIndexView
 
 log = logging.getLogger(__name__)
 
 DEFAULT_INDEX_PATH = Path("index.bin")
+DEFAULT_SEMANTIC_DIR = Path("index_sem")
 
 
 @dataclass(slots=True)
@@ -35,6 +38,8 @@ class _ServiceState:
     """Typed runtime state managed by the FastAPI lifespan context."""
 
     index: Index | None = None
+    numpy_view: NumpyIndexView | None = None
+    semantic_index: SemanticIndex | None = None
     index_path: Path | None = None
     started_at: float = 0.0
 
@@ -44,6 +49,7 @@ class HealthResponse(BaseModel):
 
     status: Literal["ok", "degraded"]
     index_loaded: bool
+    semantic_loaded: bool
     num_docs: int
     num_terms: int
     uptime_s: float
@@ -65,6 +71,7 @@ class StatsResponse(BaseModel):
     vocab_size: int
     avg_doc_length: float
     has_positions: bool
+    semantic_chunks: int
     top_terms: list[TermFreqItem]
 
 
@@ -82,6 +89,7 @@ class SearchResponse(BaseModel):
     """Ranked search response envelope."""
 
     query: str
+    mode: SearchMode
     scorer: ScorerName
     engine: EngineMode
     elapsed_ms: float
@@ -110,7 +118,7 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>findex — Search Engine</title>
+  <title>findex v1.0.0 — Hybrid Search Engine</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -130,7 +138,7 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
       color: var(--text);
       line-height: 1.5;
     }
-    .container { max-width: 860px; margin: 0 auto; padding: 2rem 1.25rem; }
+    .container { max-width: 900px; margin: 0 auto; padding: 2rem 1.25rem; }
     header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
     h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.02em; }
     h1 span { color: var(--accent); }
@@ -149,7 +157,7 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
       margin: 1.5rem 0 1rem;
     }
     input[type="text"] {
-      flex: 1 1 320px;
+      flex: 1 1 300px;
       padding: 0.75rem 1rem;
       border-radius: 0.5rem;
       border: 1px solid var(--border);
@@ -158,12 +166,12 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
       font-size: 1rem;
     }
     select, button {
-      padding: 0.75rem 1rem;
+      padding: 0.75rem 0.9rem;
       border-radius: 0.5rem;
       border: 1px solid var(--border);
       background: var(--card);
       color: var(--text);
-      font-size: 0.95rem;
+      font-size: 0.92rem;
       cursor: pointer;
     }
     button {
@@ -232,16 +240,21 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
 <body>
   <div class="container">
     <header>
-      <h1><span>findex</span> Search</h1>
+      <h1><span>findex</span> v1.0.0</h1>
       <div class="badge" id="statsBadge">Loading index stats...</div>
     </header>
     <form class="search-bar" id="searchForm">
       <input
         type="text"
         id="queryInput"
-        placeholder='Try: turbofan AND (stall OR surge) or "fly-by-wire"'
+        placeholder="Try: turbofan AND stall, or jet engine airflow"
         required
       />
+      <select id="modeSelect" aria-label="Search Mode">
+        <option value="keyword" selected>Keyword</option>
+        <option value="semantic">Semantic</option>
+        <option value="hybrid">Hybrid (RRF)</option>
+      </select>
       <select id="scorerSelect" aria-label="Scorer">
         <option value="bm25" selected>BM25</option>
         <option value="tfidf">TF-IDF</option>
@@ -274,8 +287,10 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
         const res = await fetch('/stats');
         if (!res.ok) return;
         const data = await res.json();
-        document.getElementById('statsBadge').textContent =
-          `${data.num_docs.toLocaleString()} docs · ${data.vocab_size.toLocaleString()} terms`;
+        const semTag = data.semantic_chunks > 0 ? ` · ${data.semantic_chunks} passages` : '';
+        const d = data.num_docs.toLocaleString();
+        const v = data.vocab_size.toLocaleString();
+        document.getElementById('statsBadge').textContent = `${d} docs · ${v} terms${semTag}`;
       } catch (_) {}
     }
 
@@ -302,6 +317,7 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
     document.getElementById('searchForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const q = document.getElementById('queryInput').value.trim();
+      const mode = document.getElementById('modeSelect').value;
       const scorer = document.getElementById('scorerSelect').value;
       const k = document.getElementById('kSelect').value;
       const errBox = document.getElementById('errorBox');
@@ -310,7 +326,7 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
       errBox.style.display = 'none';
       resultsBox.innerHTML = '';
 
-      const params = new URLSearchParams({ q, scorer, k });
+      const params = new URLSearchParams({ q, mode, scorer, k });
       const res = await fetch(`/search?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) {
@@ -321,8 +337,8 @@ _SEARCH_UI_HTML = r"""<!DOCTYPE html>
       }
 
       const ms = data.elapsed_ms.toFixed(2);
-      metaBox.textContent =
-        `Found ${data.total_hits} results in ${ms} ms (${data.scorer.toUpperCase()})`;
+      const tag = `${data.mode.toUpperCase()} / ${data.scorer.toUpperCase()}`;
+      metaBox.textContent = `Found ${data.total_hits} results in ${ms} ms [${tag}]`;
       for (const hit of data.hits) {
         const card = document.createElement('div');
         card.className = 'hit';
@@ -372,10 +388,14 @@ def create_app(
     *,
     index: Index | None = None,
     index_path: Path | None = None,
+    semantic_index: SemanticIndex | None = None,
+    semantic_dir: Path | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application instance."""
     state = _ServiceState(
         index=index,
+        numpy_view=get_numpy_view(index) if index is not None else None,
+        semantic_index=semantic_index,
         index_path=index_path,
         started_at=time.monotonic(),
     )
@@ -394,21 +414,35 @@ def create_app(
             if resolved.exists():
                 log.info("Loading inverted index from %s", resolved)
                 state.index = load(resolved)
+                state.numpy_view = get_numpy_view(state.index)
                 state.index_path = resolved
                 owns_index = True
             else:
                 log.warning("Index path %s not found at startup; /search will return 503", resolved)
+
+        if state.semantic_index is None:
+            env_sem = os.environ.get("FINDEX_SEMANTIC_DIR")
+            resolved_sem = (
+                semantic_dir
+                if semantic_dir is not None
+                else (Path(env_sem) if env_sem else DEFAULT_SEMANTIC_DIR)
+            )
+            if resolved_sem.exists() and (resolved_sem / "semantic_meta.json").exists():
+                log.info("Loading semantic embeddings from %s", resolved_sem)
+                state.semantic_index = SemanticIndex.load(resolved_sem)
+
         try:
             yield
         finally:
             if owns_index and state.index is not None:
                 state.index.close()
                 state.index = None
+                state.numpy_view = None
 
     application = FastAPI(
         title="findex Search API",
-        description="REST & HTML search interface over a streaming inverted index.",
-        version="0.7.0",
+        description="Keyword, Semantic, and RRF-Hybrid search over a vectorized inverted index.",
+        version="1.0.0",
         lifespan=lifespan,
     )
 
@@ -452,6 +486,7 @@ def create_app(
         return HealthResponse(
             status="ok" if ix is not None else "degraded",
             index_loaded=ix is not None,
+            semantic_loaded=state.semantic_index is not None,
             num_docs=ix.num_docs if ix is not None else 0,
             num_terms=len(ix) if ix is not None else 0,
             uptime_s=round(max(0.0, time.monotonic() - state.started_at), 3),
@@ -476,12 +511,16 @@ def create_app(
             TermFreqItem(term=term, collection_tf=tf_sum, doc_freq=ix.df(term))
             for term, tf_sum in term_totals.most_common(top)
         ]
+        sem_chunks = (
+            int(state.semantic_index.embeddings.shape[0]) if state.semantic_index is not None else 0
+        )
         return StatsResponse(
             num_docs=ix.num_docs,
             total_tokens=total_tokens,
             vocab_size=len(ix),
             avg_doc_length=round(ix.avg_doc_length, 4),
             has_positions=ix.has_positions,
+            semantic_chunks=sem_chunks,
             top_terms=top_items,
         )
 
@@ -496,6 +535,7 @@ def create_app(
         k: Annotated[int, Query(ge=1, le=100, description="Maximum number of results.")] = 10,
         scorer: Annotated[ScorerName, Query(description="Ranking algorithm.")] = "bm25",
         engine: Annotated[EngineMode, Query(description="Boolean intersection engine.")] = "merge",
+        mode: Annotated[SearchMode, Query(description="Retrieval mode.")] = "keyword",
     ) -> SearchResponse:
         ix = _require_index()
         if not q.strip():
@@ -504,7 +544,17 @@ def create_app(
         scorer_impl: Scorer = BM25() if scorer == "bm25" else TfIdf()
         t0 = time.perf_counter()
         try:
-            raw_hits = search(ix, q, scorer=scorer_impl, k=k, engine=engine)
+            raw_hits = search(
+                ix,
+                q,
+                scorer=scorer_impl,
+                k=k,
+                engine=engine,
+                backend="numpy",
+                numpy_view=state.numpy_view,
+                mode=mode,
+                semantic_index=state.semantic_index,
+            )
         except (QuerySyntaxError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -521,6 +571,7 @@ def create_app(
         ]
         return SearchResponse(
             query=q,
+            mode=mode,
             scorer=scorer,
             engine=engine,
             elapsed_ms=round(elapsed_ms, 3),

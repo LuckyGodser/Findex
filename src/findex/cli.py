@@ -7,6 +7,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import sys
 import time
 import tracemalloc
@@ -19,6 +20,7 @@ import typer
 import uvicorn
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
@@ -29,7 +31,8 @@ from findex.index import ExecutorName, Index, build_parallel, open_index
 from findex.models import Document
 from findex.query import EngineMode, QuerySyntaxError
 from findex.scoring import BM25, Scorer, TfIdf
-from findex.search import ScorerName, search
+from findex.search import ScorerBackend, ScorerName, SearchMode, search
+from findex.semantic import SemanticIndex
 from findex.store import FormatName, save
 
 app = typer.Typer(
@@ -37,7 +40,7 @@ app = typer.Typer(
     help="Streaming inverted-index search engine CLI.",
     no_args_is_help=True,
 )
-stdout_console = Console()
+stdout_console = Console(width=160)
 stderr_console = Console(stderr=True)
 
 
@@ -79,12 +82,76 @@ def _render_crawl_table(stats: CrawlStats, seed_url: str, max_pages: int) -> Tab
     return table
 
 
+def _format_rich_snippet(snippet: str) -> str:
+    escaped = escape(snippet)
+    return re.sub(r"\\\[([^\]]+)\]", r"[bold yellow]\1[/bold yellow]", escaped)
+
+
+@app.command("embed")
+def embed_cmd(
+    corpus: Annotated[
+        Path,
+        typer.Argument(help="Directory of .txt files, .jsonl file, or saved index."),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Destination directory for semantic embeddings."),
+    ] = Path("index_sem"),
+    model: Annotated[
+        str,
+        typer.Option("--model", "-m", help="Embedding model identifier."),
+    ] = "all-MiniLM-L6-v2",
+) -> None:
+    """Chunk documents and compute unit-normalized dense semantic embeddings."""
+    try:
+        if not corpus.exists():
+            raise FileNotFoundError(f"Corpus path not found: {corpus}")
+
+        t0 = time.perf_counter()
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            TimeElapsedColumn(),
+            console=stderr_console,
+            transient=True,
+        ) as progress:
+            progress.add_task(f"Computing dense passage embeddings ({model})...", total=None)
+            if corpus.is_file() and corpus.suffix.lower() in {".bin", ".pkl"}:
+                with open_index(corpus) as ix:
+                    docs: list[Document] = []
+                    for did in ix.all_doc_ids():
+                        meta = ix.get_doc_meta(did)
+                        p = Path(meta.path.split(":")[0])
+                        txt = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+                        docs.append(
+                            Document(doc_id=did, path=meta.path, title=meta.title, text=txt)
+                        )
+                sem = SemanticIndex.build(docs, model_name=model)
+            else:
+                sem = SemanticIndex.build(iter_documents(corpus), model_name=model)
+            sem.save(out)
+
+        elapsed_s = time.perf_counter() - t0
+        n_chunks, dim = sem.embeddings.shape
+        stdout_console.print(
+            f"[green]Embedded[/green] {n_chunks} passages (dim={dim}, backend={sem.backend}) -> "
+            f"[bold]{out}[/bold] in {elapsed_s:.2f}s"
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        stderr_console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 @app.command("serve")
 def serve_cmd(
     index_path: Annotated[
         Path,
         typer.Argument(help="Path to a saved binary/pickle index file."),
     ] = Path("index.bin"),
+    sem_dir: Annotated[
+        Path | None,
+        typer.Option("--sem-dir", help="Optional semantic embeddings directory."),
+    ] = None,
     host: Annotated[
         str,
         typer.Option("--host", "-h", help="Bind interface address."),
@@ -104,6 +171,9 @@ def serve_cmd(
         raise typer.Exit(code=1)
 
     os.environ["FINDEX_INDEX_PATH"] = str(index_path.resolve())
+    if sem_dir is not None and sem_dir.exists():
+        os.environ["FINDEX_SEMANTIC_DIR"] = str(sem_dir.resolve())
+
     stdout_console.print(
         f"[green]Serving[/green] [bold]{index_path}[/bold] at "
         f"[cyan]http://{host}:{port}[/cyan] (OpenAPI docs: /docs)"
@@ -272,7 +342,7 @@ def index_cmd(
 @app.command("search")
 def search_cmd(
     index_path: Annotated[Path, typer.Argument(help="Path to a saved index file.")],
-    query: Annotated[str, typer.Argument(help="Boolean/phrase search query.")],
+    query: Annotated[str, typer.Argument(help="Boolean/phrase or natural-language search query.")],
     k: Annotated[int, typer.Option("--k", "-k", help="Maximum number of results.")] = 10,
     scorer: Annotated[
         ScorerName,
@@ -282,6 +352,18 @@ def search_cmd(
         EngineMode,
         typer.Option("--engine", "-e", help="Boolean intersection engine (merge or set)."),
     ] = "merge",
+    backend: Annotated[
+        ScorerBackend,
+        typer.Option("--backend", "-b", help="Scoring engine (numpy or python)."),
+    ] = "numpy",
+    mode: Annotated[
+        SearchMode,
+        typer.Option("--mode", "-m", help="Retrieval mode (keyword, semantic, or hybrid)."),
+    ] = "keyword",
+    sem_dir: Annotated[
+        Path,
+        typer.Option("--sem-dir", help="Directory containing saved semantic embeddings."),
+    ] = Path("index_sem"),
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Emit JSON lines to stdout for piping."),
@@ -290,8 +372,18 @@ def search_cmd(
     """Query a saved inverted index and print ranked results."""
     try:
         scorer_impl: Scorer = BM25() if scorer == "bm25" else TfIdf()
+        sem_idx = SemanticIndex.load(sem_dir) if mode != "keyword" and sem_dir.exists() else None
         with open_index(index_path) as ix:
-            results = search(ix, query, scorer=scorer_impl, k=k, engine=engine)
+            results = search(
+                ix,
+                query,
+                scorer=scorer_impl,
+                k=k,
+                engine=engine,
+                backend=backend,
+                mode=mode,
+                semantic_index=sem_idx,
+            )
 
         if as_json:
             for res in results:
@@ -308,21 +400,21 @@ def search_cmd(
             stdout_console.print("[yellow]No matching documents found.[/yellow]")
             return
 
-        table = Table(title=f"Search results for: {query!r} ({scorer.upper()})")
+        label = f"{mode.upper()}/{scorer.upper()}" if mode != "keyword" else scorer.upper()
+        table = Table(title=f"Search results for: {query!r} ({label})", width=150)
         table.add_column("Rank", justify="right", style="cyan", no_wrap=True)
-        table.add_column("Doc ID", justify="right", style="magenta")
-        table.add_column("Score", justify="right", style="green")
-        table.add_column("Title", style="bold")
+        table.add_column("Doc ID", justify="right", style="magenta", no_wrap=True)
+        table.add_column("Score", justify="right", style="green", no_wrap=True)
+        table.add_column("Title", style="bold", no_wrap=True)
         table.add_column("Snippet")
 
         for rank, res in enumerate(results, start=1):
-            rich_snippet = res.snippet.replace("[", "[bold yellow]").replace("]", "[/bold yellow]")
             table.add_row(
                 str(rank),
                 str(res.doc_id),
                 f"{res.score:.4f}",
                 res.title,
-                rich_snippet,
+                _format_rich_snippet(res.snippet),
             )
         stdout_console.print(table)
     except (FileNotFoundError, QuerySyntaxError, ValueError, OSError) as exc:
